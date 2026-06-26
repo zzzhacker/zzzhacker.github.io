@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Distributed Training Hangs With No Error. Here's Why. — Yogesh's Blog</title>
+  <meta name="description" content="A mental model for torch.distributed — separate OS processes, explicit message passing, and deadlock as the default. Ch00 of distributed-training-from-scratch.">
+  <meta property="og:title" content="Distributed Training Hangs With No Error. Here's Why.">
+  <meta property="og:description" content="A mental model for torch.distributed — separate OS processes, explicit message passing, and deadlock as the default. Ch00 of distributed-training-from-scratch.">
+  <meta property="og:type" content="article">
+  
+  <link rel="stylesheet" href="../static/style.css">
+</head>
+<body>
+  <div class="container">
+    <nav class="nav">
+      <a href="../index.html">← Back to blog</a>
+    </nav>
+
+    <header class="article-header">
+      <h1>Distributed Training Hangs With No Error. Here's Why.</h1>
+      <div class="article-meta">
+        <span>June 25, 2026</span>
+        <span>· 8 min read</span>
+        <span class="tag">distributed-training</span><span class="tag">pytorch</span><span class="tag">ml-engineering</span>
+      </div>
+    </header>
+
+    <article class="article-body">
+      <p><em>Part 0 of <a href="https://github.com/zzzhacker/distributed-training-from-scratch">distributed-training-from-scratch</a></em></p>
+<hr />
+<p>A frozen training job is the worst kind of failure. No exception, no stack trace, just a
+process doing nothing — forever. Nine times out of ten the root cause isn't a bug in your
+model or a misconfigured optimizer. It's a misunderstanding of what <code>torch.distributed</code>
+actually is: a system of <strong>completely separate OS processes</strong> that coordinate entirely
+through explicit message passing, with no shared memory, no implicit synchronization, and
+deadlock as the default outcome of any mismatched call.</p>
+<p>This post is about that mental model. I'm building
+<a href="https://github.com/zzzhacker/distributed-training-from-scratch">distributed-training-from-scratch</a>
+— a chapter-by-chapter curriculum where every abstraction in distributed training is
+implemented from the primitives up. Ch00 is the foundation layer: the process model,
+<code>send</code>/<code>recv</code>, and process groups. Nothing here is glamorous. All of it matters.</p>
+<hr />
+<h2 id="the-distributed-runtime-is-not-a-thread-pool">The Distributed Runtime Is Not a Thread Pool</h2>
+<p>The most common mental model people carry in from multi-threaded programming is wrong in
+distributed settings, and it will produce bugs that are nearly impossible to debug.</p>
+<p>When you run:</p>
+<div class="highlight"><pre><span></span><code>torchrun --nproc_per_node<span class="o">=</span><span class="m">4</span> train.py
+</code></pre></div>
+
+<p><code>torchrun</code> forks <strong>4 independent OS processes</strong>. Each one loads your script from scratch,
+runs <code>dist.init_process_group()</code>, and joins a rendezvous — a TCP handshake where all
+processes agree on membership. After that, every rank is on its own. There is no shared
+heap. Tensor data on rank 0 is invisible to rank 1 unless you explicitly send it.
+<code>dist.barrier()</code> doesn't schedule tasks — it blocks until every rank calls it, and if any
+rank doesn't, the others wait forever.</p>
+<p><code>torchrun</code> injects a small set of environment variables to bootstrap coordination:</p>
+<div class="highlight"><pre><span></span><code>RANK          — global rank of this process (0 … world_size-1)
+LOCAL_RANK    — rank on this machine (relevant in multi-node)
+WORLD_SIZE    — total number of processes
+MASTER_ADDR   — rendezvous host
+MASTER_PORT   — rendezvous port
+</code></pre></div>
+
+<p><code>dist.init_process_group()</code> reads these, connects all ranks to a shared TCP store at
+<code>MASTER_ADDR:MASTER_PORT</code>, waits for every process to check in, then returns. No data has
+moved yet. Rendezvous is bookkeeping, not communication.</p>
+<p><img alt="Figure 1 — Four isolated OS processes connecting to the TCP rendezvous store via init_process_group." src="images/ch00_fig1_process_model.png" />
+<em>Figure 1 — Four isolated OS processes. No shared heap. Coordination only through the TCP store.</em></p>
+<hr />
+<h2 id="blocking-sendrecv-deadlock-is-the-default">Blocking Send/Recv: Deadlock Is the Default</h2>
+<p>The first real primitive is <code>dist.send</code> / <code>dist.recv</code>. Here's the canonical two-rank
+lesson from the repo:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># ch00_foundations/01_send_recv.py</span>
+<span class="n">tensor</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">if</span> <span class="n">r</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+    <span class="n">tensor</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">42.0</span>
+    <span class="n">dist</span><span class="o">.</span><span class="n">send</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">dst</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: sent </span><span class="si">{</span><span class="n">tensor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+
+<span class="k">elif</span> <span class="n">r</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+    <span class="n">dist</span><span class="o">.</span><span class="n">recv</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">src</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: received </span><span class="si">{</span><span class="n">tensor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<p>This works regardless of which rank arrives first. <code>dist.send</code> in gloo is a rendezvous
+send — it blocks until the receiver is ready. If rank 0 posts <code>send</code> first, it waits for
+rank 1 to post <code>recv</code>. If rank 1 posts <code>recv</code> first, it waits for rank 0 to post <code>send</code>.
+Either way, both sides synchronize and the transfer completes. Wall-clock ordering between
+independent processes doesn't matter.</p>
+<p>The deadlock pattern that <em>does</em> kill you is mutual blocking — the AB/BA problem. Suppose
+rank 0 does <code>send(dst=1)</code> then <code>recv(src=1)</code>, while rank 1 simultaneously does
+<code>send(dst=0)</code> then <code>recv(src=0)</code>. Both ranks block on their sends, waiting for the other
+to post a <code>recv</code> that never comes, because neither has gotten past their <code>send</code> yet. This
+is the canonical deadlock in ring communication and is exactly why any ring-based
+collective must use <code>isend</code>/<code>irecv</code> rather than blocking calls.</p>
+<p><img alt="Figure 2 — AB/BA deadlock: both ranks call send simultaneously and block forever, never reaching recv." src="images/ch00_fig2_deadlock.png" />
+<em>Figure 2 — The AB/BA deadlock. Both ranks block on send, waiting for a recv that never comes.</em></p>
+<p>The failure modes are predictable once you know the model:</p>
+<table>
+<thead>
+<tr>
+<th>Pattern</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>send</code> with no matching <code>recv</code></td>
+<td>Sender blocks</td>
+</tr>
+<tr>
+<td><code>recv</code> with no matching <code>send</code></td>
+<td>Receiver blocks</td>
+</tr>
+<tr>
+<td><code>recv(src=X)</code> but X sends to Y≠self</td>
+<td>Deadlock</td>
+</tr>
+<tr>
+<td><code>dist.barrier()</code> inside a conditional on one rank</td>
+<td>Ranks outside the branch wait forever</td>
+</tr>
+</tbody>
+</table>
+<p>The last one is the most common real-world hang. A common pattern:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># BUG: barrier inside a conditional</span>
+<span class="k">if</span> <span class="n">some_condition</span><span class="p">:</span>
+    <span class="n">do_work</span><span class="p">()</span>
+    <span class="n">dist</span><span class="o">.</span><span class="n">barrier</span><span class="p">()</span>   <span class="c1"># only called when some_condition is True</span>
+<span class="c1"># If some_condition is False on any rank, all other ranks wait here forever</span>
+</code></pre></div>
+
+<p>The fix is always to restructure so every rank calls every collective unconditionally.</p>
+<hr />
+<h2 id="non-blocking-sends-the-escape-hatch">Non-Blocking Sends: The Escape Hatch</h2>
+<p><code>dist.send</code> / <code>dist.recv</code> block until the transfer is complete. For building collectives
+where multiple pairs of ranks need to exchange data simultaneously, this creates ordering
+constraints that cause deadlocks in ring topologies.</p>
+<p><code>dist.isend</code> / <code>dist.irecv</code> return a work handle immediately. You do other work, then
+call <code>.wait()</code> when you actually need the data:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># ch00_foundations/02_isend_irecv.py</span>
+<span class="n">tensor</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">if</span> <span class="n">r</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+    <span class="n">tensor</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">7.0</span>
+    <span class="n">req</span> <span class="o">=</span> <span class="n">dist</span><span class="o">.</span><span class="n">isend</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">dst</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: isend posted, doing local work...&quot;</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">):</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: local step </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="n">req</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: isend complete&quot;</span><span class="p">)</span>
+
+<span class="k">elif</span> <span class="n">r</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+    <span class="n">req</span> <span class="o">=</span> <span class="n">dist</span><span class="o">.</span><span class="n">irecv</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">src</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: irecv posted, waiting...&quot;</span><span class="p">)</span>
+    <span class="n">req</span><span class="o">.</span><span class="n">wait</span><span class="p">()</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2">: received </span><span class="si">{</span><span class="n">tensor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Rank 0 posts the send and immediately begins its local work loop — the communication
+and computation happen concurrently. This is the same mechanism that lets distributed
+training overlap gradient communication with computation: post the transfer as soon as
+data is ready, then continue other work while the network transfer runs in the background.</p>
+<p><img alt="Figure 3 — isend/irecv overlap: rank 0 runs local work steps while the transfer runs in the background." src="images/ch00_fig3_isend_overlap.png" />
+<em>Figure 3 — isend() returns immediately. Local work and network transfer run concurrently.</em></p>
+<p>For algorithms where every rank must simultaneously send to one neighbor and receive from
+another, <code>dist.batch_isend_irecv</code> is the idiomatic tool — a single call that posts a list
+of sends and receives atomically, avoiding the AB/BA deadlock entirely.</p>
+<hr />
+<h2 id="process-groups-topology-as-a-first-class-object">Process Groups: Topology as a First-Class Object</h2>
+<p>By default, every collective operates on <code>WORLD</code> — all <code>world_size</code> ranks. But real
+training systems need finer topology. When ranks are partitioned along multiple axes —
+some handling gradient synchronization, others handling model sharding — different subsets
+of the same processes need to run independent collectives simultaneously. Process groups
+are how you name those subsets:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># ch00_foundations/03_process_groups.py</span>
+<span class="c1"># Two teams: even ranks {0,2} and odd ranks {1,3}</span>
+<span class="n">evens</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">]</span>
+<span class="n">odds</span>  <span class="o">=</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">]</span>
+
+<span class="n">group_evens</span> <span class="o">=</span> <span class="n">dist</span><span class="o">.</span><span class="n">new_group</span><span class="p">(</span><span class="n">ranks</span><span class="o">=</span><span class="n">evens</span><span class="p">)</span>
+<span class="n">group_odds</span>  <span class="o">=</span> <span class="n">dist</span><span class="o">.</span><span class="n">new_group</span><span class="p">(</span><span class="n">ranks</span><span class="o">=</span><span class="n">odds</span><span class="p">)</span>
+
+<span class="n">tensor</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">tensor</span><span class="p">([</span><span class="nb">float</span><span class="p">(</span><span class="n">r</span><span class="p">)])</span>
+
+<span class="k">if</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">evens</span><span class="p">:</span>
+    <span class="n">dist</span><span class="o">.</span><span class="n">all_reduce</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">op</span><span class="o">=</span><span class="n">dist</span><span class="o">.</span><span class="n">ReduceOp</span><span class="o">.</span><span class="n">SUM</span><span class="p">,</span> <span class="n">group</span><span class="o">=</span><span class="n">group_evens</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2"> (evens): sum within even group = </span><span class="si">{</span><span class="n">tensor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<span class="k">else</span><span class="p">:</span>
+    <span class="n">dist</span><span class="o">.</span><span class="n">all_reduce</span><span class="p">(</span><span class="n">tensor</span><span class="p">,</span> <span class="n">op</span><span class="o">=</span><span class="n">dist</span><span class="o">.</span><span class="n">ReduceOp</span><span class="o">.</span><span class="n">SUM</span><span class="p">,</span> <span class="n">group</span><span class="o">=</span><span class="n">group_odds</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;rank </span><span class="si">{</span><span class="n">r</span><span class="si">}</span><span class="s2"> (odds): sum within odd group = </span><span class="si">{</span><span class="n">tensor</span><span class="o">.</span><span class="n">item</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+
+<p><img alt="Figure 4 — Process group topology: group_evens and group_odds partition the four ranks, with both new_group rules annotated." src="images/ch00_fig4_process_groups.png" />
+<em>Figure 4 — Two independent groups over the same four ranks. All four ranks must call new_group() for both groups.</em></p>
+<p>A critical subtlety: <strong><code>dist.new_group()</code> must be called by all ranks</strong>, even ranks not
+in the group. The call is collective — it participates in a global barrier under the hood
+(<code>_store_based_barrier()</code>) to ensure metadata is consistent across all ranks.
+Calling it only on the ranks you intend to include will deadlock the excluded ranks. There
+is a second constraint: groups must be created in the same order on every rank. Both rules
+come directly from the official PyTorch documentation. This combination trips up nearly
+everyone building multi-group systems for the first time.</p>
+<p>A process group is also not a separate runtime or a new set of processes. It's a view
+— a named subset of existing ranks with its own communication context. Multiple groups
+can share ranks; a single rank can belong to several groups simultaneously and participate
+in independent collectives on each. The correctness of any multi-group system depends on
+every process group being constructed identically on every rank — including ranks that
+won't actively use that group.</p>
+<hr />
+<h2 id="what-init_process_group-actually-does">What <code>init_process_group</code> Actually Does</h2>
+<p>It's worth being precise, because the documentation abstracts over important details.</p>
+<p><code>dist.init_process_group(backend="gloo")</code> does three things in sequence:</p>
+<ol>
+<li><strong>Rendezvous</strong> — processes find each other via the TCP store at <code>MASTER_ADDR:MASTER_PORT</code>. Rank 0 acts as the store server; others connect as clients.</li>
+<li><strong>Store barrier</strong> — all ranks call a barrier on the store to confirm full membership before any process proceeds.</li>
+<li><strong>Group initialization</strong> — the process group object is created and stored in module-level state. All subsequent <code>dist.*</code> calls without an explicit <code>group=</code> argument use it.</li>
+</ol>
+<p>Nothing is communicated in step 1 or 2. The barrier in step 2 is a store-level operation
+(key-value writes and reads), not a <code>dist.barrier()</code>. This distinction matters when you're
+debugging initialization hangs: if the process group barrier stalls, the problem is
+usually that one rank can't reach <code>MASTER_ADDR</code> or is using a different port.</p>
+<p>On macOS, <code>torchrun</code>'s elastic rendezvous resolves the hostname over IPv6 by default and
+hangs at this step (<code>gai error: 8</code>). The fix is explicit:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">MASTER_ADDR</span><span class="o">=</span><span class="m">127</span>.0.0.1 torchrun --nproc_per_node<span class="o">=</span><span class="m">4</span> train.py
+<span class="c1"># or use the repo wrapper:</span>
+./scripts/torchrun-local.sh --nproc_per_node<span class="o">=</span><span class="m">4</span> ch00_foundations/00_hello.py
+</code></pre></div>
+
+<hr />
+<h2 id="gloo-vs-nccl-same-api-different-transport">gloo vs nccl: Same API, Different Transport</h2>
+<p>This repo uses <code>gloo</code> throughout. The API is identical to <code>nccl</code> — every
+<code>dist.all_reduce</code>, <code>dist.send</code>, <code>dist.broadcast</code> works the same way. The difference is
+transport:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><code>gloo</code></th>
+<th><code>nccl</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hardware</td>
+<td>CPU, any machine</td>
+<td>GPU (CUDA)</td>
+</tr>
+<tr>
+<td>Transport</td>
+<td>TCP / shared memory</td>
+<td>NVLink, PCIe, InfiniBand</td>
+</tr>
+<tr>
+<td>Algorithm selection</td>
+<td>CPU-optimized</td>
+<td>GPU-optimized, topology-aware</td>
+</tr>
+</tbody>
+</table>
+<p>We run <code>gloo</code> not to avoid GPUs, but because it removes hardware as a variable. You can
+run 4 processes on a laptop, hit every collective code path, and verify correctness
+against PyTorch builtins without a cluster. When an algorithm is wrong, the error is in
+the algorithm, not in a GPU memory layout or a CUDA stream synchronization.</p>
+<p>The one constraint worth naming: on a single CPU core running 4 gloo processes, overlap
+benchmarks are not meaningful. Rank 0 and rank 1 share the same physical core; they
+can't truly run in parallel. We document this honestly in the benchmark scripts rather
+than obscuring it with timing numbers that won't transfer to real hardware.</p>
+<hr />
+<h2 id="the-invariant-that-everything-else-builds-on">The Invariant That Everything Else Builds On</h2>
+<p>The mental model for Ch00 collapses into one rule:</p>
+<blockquote>
+<p><strong>Every collective call must be reached by every rank, unconditionally, with the same arguments.</strong></p>
+</blockquote>
+<p>Violate it and you get a hang. No exception, no error message — just silence. This
+is why distributed code is harder to debug than multi-threaded code: the failure mode
+is absence, not an error.</p>
+<p>Once this is internalized, collective operations become mechanical to reason about.
+Broadcast, reduce, allreduce — they're all just structured patterns of <code>isend</code> / <code>irecv</code>
+arranged so that this invariant holds at every step. Violating it at any point, in any
+rank, produces a hang with no useful signal.</p>
+<hr />
+<p><strong>Code</strong>: <a href="https://github.com/zzzhacker/distributed-training-from-scratch/tree/main/ch00_foundations">ch00_foundations/</a></p>
+    </article>
+
+    <footer class="footer">
+      <p>Yogesh's Blog · 2026</p>
+    </footer>
+  </div>
+</body>
+</html>

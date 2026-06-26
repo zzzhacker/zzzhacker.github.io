@@ -1,0 +1,15 @@
+{
+  "tool": "blog-publisher",
+  "last_deployed": "2026-06-26T06:33:07",
+  "posts": [
+    {
+      "slug": "distributed-training-ch00",
+      "title": "Distributed Training Hangs With No Error. Here's Why.",
+      "date": "June 25, 2026",
+      "date_iso": "2026-06-25",
+      "description": "A mental model for torch.distributed \u2014 separate OS processes, explicit message passing, and deadlock as the default. Ch00 of distributed-training-from-scratch.",
+      "reading_time": 8,
+      "url": "distributed-training-ch00/index.html"
+    }
+  ]
+}

@@ -1,0 +1,352 @@
+/* ── Fonts ─────────────────────────────────────────────── */
+/* Geist Sans — same as aleksagordic.com */
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap');
+
+/* ── Reset ─────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; border: 0 solid; margin: 0; padding: 0; }
+img, video { max-width: 100%; height: auto; display: block; }
+ol, ul { list-style: none; }
+
+/* ── Design tokens (mirrored from aleksagordic.com) ─────── */
+:root {
+  /* Colors — Tailwind oklch values resolved to hex for portability */
+  --gray-50:  #f9fafb;
+  --gray-100: #f3f4f6;
+  --gray-200: #e5e7eb;
+  --gray-300: #d1d5db;
+  --gray-400: #9ca3af;
+  --gray-500: #6b7280;
+  --gray-600: #4b5563;
+  --gray-700: #374151;
+  --gray-800: #1f2937;
+  --gray-900: #111827;
+  --red-600:  #dc2626;
+  --blue-500: #3b82f6;
+  --blue-600: #2563eb;
+  --green-300: #86efac;
+  --green-400: #4ade80;
+  --green-700: #15803d;
+  --green-900: #14532d;
+  --green-950: #052e16;
+
+  /* Semantic */
+  --bg:        #ffffff;
+  --fg:        #171717;
+  --max-width: 700px;
+
+  /* Fonts — exact match */
+  --font-body: Monaco, monospace;               /* body: Monaco like the reference */
+  --font-mono: "Geist Mono", Monaco, monospace; /* code blocks */
+}
+
+/* ── Base ──────────────────────────────────────────────── */
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  line-height: 1.5;
+  tab-size: 4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+}
+
+/* ── Layout ────────────────────────────────────────────── */
+.container {
+  max-width: var(--max-width);
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+@media (min-width: 640px) {
+  .container { padding-inline: 0; }
+}
+
+/* ── Nav ───────────────────────────────────────────────── */
+.nav {
+  padding-top: 2rem;
+  padding-bottom: 1rem;
+}
+.nav a {
+  font-size: 0.875rem;
+  color: var(--gray-600);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+.nav a:hover { color: var(--fg); }
+
+/* ── Article header ────────────────────────────────────── */
+.article-header {
+  margin-top: 1.5rem;
+  margin-bottom: 2rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--gray-200);
+}
+
+.article-header h1 {
+  font-size: 1.875rem;   /* text-3xl */
+  font-weight: 700;
+  line-height: 2.25rem;
+  color: var(--fg);
+  margin-bottom: 0.75rem;
+}
+
+.article-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--gray-500);
+}
+
+.article-meta .tag {
+  font-size: 0.75rem;
+  background: var(--gray-100);
+  color: var(--gray-600);
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--gray-200);
+}
+
+/* ── Article body ──────────────────────────────────────── */
+.article-body {
+  color: var(--gray-700);
+  font-size: 1rem;
+  line-height: 1.75rem;   /* leading-7 */
+}
+
+/* Paragraphs */
+.article-body p {
+  margin-bottom: 1rem;    /* mb-4 */
+  color: var(--gray-700);
+}
+
+/* Headings */
+.article-body h2 {
+  font-size: 1.5rem;      /* text-2xl */
+  font-weight: 700;
+  line-height: 2rem;
+  color: var(--fg);
+  margin-top: 2.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.article-body h3 {
+  font-size: 1.25rem;     /* text-xl */
+  font-weight: 600;
+  line-height: 1.75rem;
+  color: var(--fg);
+  margin-top: 2rem;
+  margin-bottom: 0.5rem;
+}
+
+.article-body h4 {
+  font-size: 1.125rem;    /* text-lg */
+  font-weight: 600;
+  color: var(--fg);
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+/* Links */
+.article-body a {
+  color: var(--blue-500);
+  text-decoration: underline;
+  text-decoration-color: var(--blue-500);
+  text-decoration-thickness: 1px;
+}
+.article-body a:hover {
+  color: var(--blue-600);
+  text-decoration-thickness: 2px;
+}
+
+/* Inline code — exact match: bg-gray-200, text-red-600, Monaco, text-sm */
+.article-body :not(pre) > code {
+  font-family: Monaco, monospace;
+  font-size: 0.875rem;
+  background: var(--gray-200);
+  color: var(--red-600);
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+/* Code blocks */
+.article-body pre {
+  background: rgba(17, 24, 39, 0.8); /* bg-gray-900/80 */
+  color: #e5e7eb;
+  padding: 1.25rem 1.5rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin-block: 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.625;
+  font-family: var(--font-mono);
+}
+.article-body pre code {
+  background: none;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+  border-radius: 0;
+}
+
+/* Lists */
+.article-body ul {
+  list-style-type: disc;
+  list-style-position: inside;
+  padding-left: 1.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 1.5rem;
+  color: var(--gray-700);
+}
+.article-body ol {
+  list-style-type: decimal;
+  list-style-position: inside;
+  padding-left: 1.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 1.5rem;
+  color: var(--gray-700);
+}
+.article-body li {
+  margin-bottom: 0.75rem; /* [&_li]:mb-3 */
+}
+
+/* Blockquote / callout — green left-border style (aleksagordic.com) */
+.article-body blockquote {
+  background: rgba(3, 46, 21, 0.08);      /* green-950 / 20% */
+  border-left: 4px solid rgba(20, 83, 45, 0.4); /* green-900 / 40% */
+  padding: 1rem 1.25rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  margin-block: 1.5rem;
+  color: var(--gray-700);
+}
+.article-body blockquote p:last-child { margin-bottom: 0; }
+
+/* Horizontal rule */
+.article-body hr {
+  border: none;
+  border-top: 1px solid var(--gray-200);
+  margin-block: 2.5rem;
+}
+
+/* Tables */
+.article-body table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-block: 1.5rem;
+  font-size: 0.9rem;
+}
+.article-body th, .article-body td {
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--gray-200);
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+.article-body th {
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--gray-50);
+  border-top: 1px solid var(--gray-200);
+}
+
+/* Images & figures */
+.article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin-block: 1.5rem;
+}
+.article-body figure {
+  margin-block: 2rem;
+  text-align: center;
+}
+.article-body figure img { margin-inline: auto; margin-bottom: 0.75rem; }
+.article-body figcaption {
+  font-size: 0.875rem;
+  color: var(--gray-500);
+  font-style: italic;
+}
+
+/* Strong / em */
+.article-body strong { font-weight: 700; color: var(--gray-800); }
+.article-body em { font-style: italic; }
+
+/* ── Blog index ────────────────────────────────────────── */
+.blog-header {
+  padding-top: 3rem;
+  padding-bottom: 2rem;
+}
+.blog-header h1 {
+  font-size: 1.875rem;
+  font-weight: 700;
+  color: var(--fg);
+  margin-bottom: 0.5rem;
+}
+.blog-header p {
+  font-size: 1rem;
+  color: var(--gray-500);
+}
+
+.post-list { list-style: none; padding: 0; }
+
+.post-item {
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--gray-200);
+}
+.post-list .post-item:last-child {
+  border-bottom: 1px solid var(--gray-200);
+}
+.post-item a {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+.post-item h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--fg);
+  margin-bottom: 0.35rem;
+  transition: color 0.15s;
+}
+.post-item a:hover h2 { color: var(--blue-500); }
+.post-item .post-meta {
+  font-size: 0.8rem;
+  color: var(--gray-500);
+  margin-bottom: 0.4rem;
+}
+.post-item .post-excerpt {
+  font-size: 0.9rem;
+  color: var(--gray-600);
+  line-height: 1.6;
+}
+
+/* ── Footer ────────────────────────────────────────────── */
+.footer {
+  margin-top: 4rem;
+  padding-block: 2rem;
+  border-top: 1px solid var(--gray-200);
+  font-size: 0.8rem;
+  color: var(--gray-500);
+  text-align: center;
+}
+
+/* ── Code highlight colors (dark bg) ───────────────────── */
+.highlight .k, .highlight .kn, .highlight .kd, .highlight .kr { color: #c792ea; }
+.highlight .s, .highlight .s1, .highlight .s2 { color: #c3e88d; }
+.highlight .c, .highlight .c1, .highlight .cm { color: #546e7a; font-style: italic; }
+.highlight .n  { color: #e5e7eb; }
+.highlight .nf { color: #82aaff; }
+.highlight .nb { color: #ffcb6b; }
+.highlight .nn { color: #ffcb6b; }
+.highlight .o  { color: #89ddff; }
+.highlight .p  { color: #e5e7eb; }
+.highlight .mi, .highlight .mf { color: #f78c6c; }
+.highlight .kt { color: #ffcb6b; }
+.highlight .na { color: #82aaff; }
